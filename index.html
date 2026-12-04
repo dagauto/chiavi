@@ -295,6 +295,7 @@ details.raw pre{white-space:pre-wrap;font-family:var(--f-mono);font-size:12px;ba
     <button id="btnNew">Primo numero libero</button>
     <button id="btnExport">Esporta Excel</button>
     <button id="btnExportU" hidden>Esporta Excel usato</button>
+    <button id="btnListaU" hidden>Esporta lista usato con giacenza</button>
     <button id="btnTracciato" hidden>Esporta tracciato Dettaglio Usato</button>
     <button id="btnExportC" hidden>Esporta Excel consegne</button>
     <button id="btnImport" hidden>Importa Excel</button>
@@ -1445,6 +1446,32 @@ $("btnTracciato").onclick=async()=>{
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`Tracciato_Dettaglio_Usato_${oggi()}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
   flash(`Esportate ${rows.length} vetture con le colonne del Dettaglio Usato: completa le celle vuote.`,"ok");
 };
+// Lista usato come il PDF «Dettaglio Usato»: vetture per privati (no commerciante, no conto esposizione), marca e modello A-Z,
+// giorni di giacenza dalla presa in carico. Le colonne che l'app non conosce restano vuote.
+$("btnListaU").onclick=async()=>{
+  try{if(!window.XLSX)await loadScript(XLSX_URL);}catch(_){flash("Non riesco a caricare il lettore Excel. Riprova tra poco.","bad");return;}
+  const prezzo=vedePrezzo(),es=espoSet(),oggiD=new Date(oggi()+"T12:00:00");
+  const marca=u=>/^mercedes/i.test(u.marca||"")||!u.marca?"Mercedes-Benz":u.marca;
+  const vv=[...U.docs.values()].filter(u=>!u.deleted&&!u.uscita&&!inEspo(u,es)&&u.stato!=="commerciante")
+    .sort((a,b)=>(marca(a)+" "+(a.modello||"")).localeCompare(marca(b)+" "+(b.modello||""),"it",{sensitivity:"base"}));
+  const H=["Targa Veicolo","Num Chiave","Status vettura Stock o Arrivo","Destinazione","Stato","Marca","MODELLO","VERSIONE","CAMBIO","CC","Cavalli","Aliment","COLORE","MESE immat","ANNO immat","KM","PROPRIETARI","IMMATRICOLAZIONE","IVA ESPOSTA SI/NO","Tipo Garanzia","Giorni Giacenza",...(prezzo?["PREZZO DI VENDITA A CLIENTE","Tratt."]:[]),"Note"];
+  const rows=vv.map(u=>{const imm=dataImm(u.immatricolazione),pr=(u.date||{}).presa;
+    const gg=pr?Math.max(0,Math.round((oggiD-new Date(pr+"T12:00:00"))/864e5)):"";
+    const iva=u.ivaEsposta==="Sì"?"SI":u.ivaEsposta==="No"?"NO":"";
+    return[u.targa||"",u.chiave?Number(u.chiave):"","Stock","PRIVATO",u.stato==="pubblicata"?"pubblicata":(NOME_STATO[u.stato]||""),marca(u),u.modello||"","","","","","","",
+      imm&&/\d{1,2}[\/.\-]\d/.test(String(u.immatricolazione||""))?MESI[imm.getMonth()]:"",imm?imm.getFullYear():"",u.km===""||u.km==null?"":Number(u.km),"","",prezzo?iva:"","",gg,
+      ...(prezzo?[u.prezzoVendita===""||u.prezzoVendita==null?"":Number(u.prezzoVendita),u.margine||""]:[]),u.note||""];});
+  const titolo=`LISTA USATO AGGIORNATA AL ${oggiD.toLocaleDateString("it-IT")} · Marca e modello (A-Z) · ${rows.length} vetture`;
+  const ws=XLSX.utils.aoa_to_sheet([[titolo],H,...rows]);
+  ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:H.length-1}}];ws["!autofilter"]={ref:XLSX.utils.encode_range({s:{r:1,c:0},e:{r:1+rows.length,c:H.length-1}})};
+  ws["!cols"]=H.map(h=>({wch:/Targa|Destinazione|Stato$|Marca|MODELLO|VERSIONE|COLORE|IMMATRICOLAZIONE|Garanzia/.test(h)?16:/PREZZO|Note/.test(h)?18:9}));
+  const cP=H.indexOf("PREZZO DI VENDITA A CLIENTE"),cK=H.indexOf("KM");
+  for(let r=2;r<2+rows.length;r++){const p=ws[XLSX.utils.encode_cell({r,c:cP})];if(cP>=0&&p&&p.t==="n")p.z='#,##0.00 "€"';const k=ws[XLSX.utils.encode_cell({r,c:cK})];if(k&&k.t==="n")k.z="#,##0";}
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Lista usato");
+  const blob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`Lista_usato_${oggi()}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
+  flash(`Esportate ${rows.length} vetture con i giorni di giacenza.`,"ok");
+};
 $("btnExportU").onclick=async()=>{
   try{if(!window.XLSX)await loadScript(XLSX_URL);}catch(_){flash("Non riesco a caricare il lettore Excel. Riprova tra poco.","bad");return;}
   const rows=[...U.docs.entries()].map(([id,u])=>{const t=totali(u);const o={"Targa":u.targa||"","Telaio":u.telaio||"","Modello":u.modello||"","Km":u.km??"","Chiave U":u.chiave||"","Venditore":u.venditore||"","Stato":NOME_STATO[u.stato]||"","Priorità":u.priorita||""};
@@ -1464,7 +1491,7 @@ function vista(v){
   $("vAgenda").hidden=v!=="agenda";$("vChiavi").hidden=v!=="chiavi";$("vUsato").hidden=v!=="usato";$("vConsegne").hidden=v!=="consegne";$("vArchivio").hidden=v!=="archivio";
   document.querySelectorAll("#tabs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.tab===v));
   $("btnBolla").hidden=v!=="chiavi";$("btnPresa").hidden=v!=="usato"||!canPresa();$("btnConsegna").hidden=v!=="consegne"||!canCreaConsegna();$("btnImpegno").hidden=v!=="agenda"||!canImpegni();
-  $("btnExport").hidden=v!=="chiavi"||!canExcel();$("btnExportU").hidden=v!=="usato"||!canExcel();$("btnTracciato").hidden=v!=="usato"||!canFiscale();$("btnExportC").hidden=v!=="consegne"||!canExcel();$("btnNew").hidden=v!=="chiavi";$("btnImport").hidden=v!=="chiavi"||!canImport();
+  $("btnExport").hidden=v!=="chiavi"||!canExcel();$("btnExportU").hidden=v!=="usato"||!canExcel();$("btnListaU").hidden=v!=="usato"||!canExcel();$("btnTracciato").hidden=v!=="usato"||!canFiscale();$("btnExportC").hidden=v!=="consegne"||!canExcel();$("btnNew").hidden=v!=="chiavi";$("btnImport").hidden=v!=="chiavi"||!canImport();
   $("h1t").textContent={chiavi:"Dag Auto Vetture",usato:"Lavorazione usato",consegne:"Consegne",archivio:"Archivio",agenda:"Agenda"}[v];
   $("subt").textContent={chiavi:"Cerca per targa, telaio, modello o numero del cartellino.",usato:"Dalla presa in carico alla pubblicazione: priorità, ripristini e tempi.",consegne:"Calendario delle consegne e preparazione in officina.",archivio:"Lo storico di ogni vettura: cerca per targa o telaio.",agenda:"Consegne, appuntamenti, corsi e permessi."}[v];
   try{localStorage.setItem("vista",v);}catch(e){}
