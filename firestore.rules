@@ -206,6 +206,13 @@ service cloud.firestore {
     }
     // ===== fine Dag Auto Lead =====
 
+    // Controllo «Online sul sito» (usato su dagauto.eu): lo scrive la funzione; la gestione lo legge
+    // e con «Controlla adesso» scrive solo la richiesta.
+    match /sito_usato/{id} {
+      allow read: if gestione();
+      allow write: if gestione() && id == "richiesta" && request.resource.data.updatedBy == emailUtente();
+    }
+
     match /notifiche_coda/{id} {
       allow create: if autorizzato() && request.resource.data.inviata == false;
       allow read: if admin();

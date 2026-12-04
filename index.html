@@ -334,6 +334,7 @@ details.raw pre{white-space:pre-wrap;font-family:var(--f-mono);font-size:12px;ba
       <div class="chips" id="uStato"></div>
     </div>
     <div class="summary" id="uSummary"></div>
+    <div id="uSito"></div>
     <div class="count" id="uCount"></div>
     <div id="uList" class="list"></div>
   </div>
@@ -549,8 +550,11 @@ function avviaDemo(){
     ["ROSSO-013-b",{colore:"ROSSO",numero:13,tipo:"vendita",telaio:"WDD1183441N000013",modello:"CLA 200 (esempio)",targa:"FY456AB",cliente:"Cliente di prova 2",venditore:"Bussolotto",data:dd(3),ora:"16:00",stato:"fissata",std:{chiavi:true,giubotto:true,prontosoccorso:true,gonfiaggio:true,portachiavi:true,libretto:true},pag:{},prep:{targata:true,lavaggio:true},date:{}}],
     ["VERDE-001-c",{colore:"VERDE",numero:1,tipo:"noleggio",telaio:"W1V9076331P000001",modello:"Sprinter 317 CDI (esempio)",targa:"GK789CD",cliente:"Noleggio di prova",venditore:"",data:"",ora:"",stato:"richiesta",std:{},pag:{},prep:{},date:{}}]]);
   coll.storico=new Map();coll.notifiche_coda=new Map();
+  coll.sito_usato=new Map([["stato",{ts:Date.now()-3*3600e3,giorno:dd(0),da:"automatico",veicoli:3,errore:"",
+    abbinate:{GH123KL:{titolo:"MERCEDES-BENZ C 220 d (esempio)",km:91000,imm:"03/2021",prezzo:24900,dal:dd(-20),link:"https://www.dagauto.eu/veicoli/"}},
+    nonAbbinati:[{titolo:"MERCEDES-BENZ GLA 200 d (esempio)",km:52334,imm:"08/2023",prezzo:35900,dal:dd(-40),link:"https://www.dagauto.eu/veicoli/"}]}]]);
   coll.impegni=new Map([["imp-demo",{email:"prova@dagauto.it",nome:"Utente di prova",data:dd(3),tutto:false,dalle:"09:00",alle:"12:00",nota:"Appuntamento cliente in sede"}]]);
-  const LC={usato:[],usato_riservato:[],consegne:[],storico:[],impegni:[]};
+  const LC={usato:[],usato_riservato:[],consegne:[],storico:[],impegni:[],sito_usato:[]};
   const fire=()=>{L.c.forEach(f=>f([...docs.entries()]));L.l.forEach(f=>f(log.slice(0,50)));L.u.forEach(f=>f(utenti));};
   avviaApp({
     demo:true,me:{email:"prova@dagauto.it",nome:"Utente di prova",ruolo:(()=>{try{return localStorage.getItem("demoRuolo")||"admin";}catch(e){return"admin";}})()},
@@ -1164,6 +1168,7 @@ function renderUsato(){
   $("uSummary").innerHTML=`<div class="sum"><h3>APERTE</h3><dl><dt>Vetture</dt><dd>${aperte.length}</dd><dt>Ripristino prioritario</dt><dd>${aperte.filter(u=>u.priorita==="alta"&&!IN_VENDITA.includes(u.stato)).length}</dd></dl></div>
     <div class="sum"><h3>RIPRISTINI</h3><dl><dt>Stimato</dt><dd>${euro(ts)}</dd><dt>Effettivo</dt><dd>${euro(te)}</dd></dl></div>
     <div class="sum"><h3>TEMPI</h3><dl><dt>Entrata → pubblicata</dt><dd>${media==null?"—":media+" gg"}</dd><dt>Su vetture</dt><dd>${pub.length}</dd></dl></div>`;
+  renderSito();
   const xs=listaU();
   $("uCount").textContent=U.q?`${xs.length} ${plur(xs.length,"risultato","risultati")} per «${U.q}»`:`${xs.length} ${plur(xs.length,"vettura","vetture")}`;
   if(!U.docs.size){$("uList").innerHTML=`<div class="empty"><h2>Nessuna vettura in lavorazione</h2><p>Qui il back office registra la presa in carico delle vetture usate. Ogni vettura poi avanza: attesa di ripristino, ripristino, pronta e lavata, foto, pubblicazione.</p><p>${canPresa()?"Tocca <b>+ Presa in carico</b> per inserire la prima.":""}</p></div>`;return;}
@@ -1180,6 +1185,38 @@ function renderUsato(){
       </span></button>`;
   }
   $("uList").innerHTML=html||`<div class="empty"><p>Nessuna vettura in questa vista.</p></div>`;
+}
+// «Online sul sito»: confronto con le vetture pubblicate su dagauto.eu (stesse di AutoScout), fatto dalla funzione
+// ogni mattina alle 8 o con «Controlla adesso». Solo la gestione.
+function renderSito(){
+  const box=$("uSito");if(!box)return;
+  if(!canPrezzo()){box.innerHTML="";return;}
+  const s=U.sito,ab=(s&&s.abbinate)||{},oggiD=new Date(oggi()+"T12:00:00");
+  const gg=d=>d?Math.max(0,Math.round((oggiD-new Date(d+"T12:00:00"))/864e5)):null;
+  const quando=s&&s.ts?new Date(s.ts).toLocaleString("it-IT",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
+  const attesa=U.sitoRichiesta&&(!s||!s.ts||s.ts<U.sitoRichiesta);
+  const att=[...U.docs.entries()].filter(([,u])=>!u.deleted);
+  const non=s&&s.ts?att.filter(([id,u])=>IN_VENDITA.includes(u.stato)&&u.stato!=="commerciante"&&!ab[id]).map(([id,u])=>({id,u,g:gg((u.date||{}).pronta||(u.date||{})[u.stato])})).sort((a,b)=>(b.g??-1)-(a.g??-1)):[];
+  const uscite=s&&s.ts?[...U.docs.entries()].filter(([id,u])=>u.deleted&&ab[id]):[];
+  const prezzi=att.filter(([id,u])=>ab[id]&&ab[id].prezzo&&u.prezzoVendita&&Number(u.prezzoVendita)!==ab[id].prezzo);
+  const km=att.filter(([id,u])=>ab[id]&&ab[id].km&&u.km&&Number(u.km)!==ab[id].km);
+  const extra=(s&&s.nonAbbinati)||[];
+  const nProb=non.filter(x=>x.g==null||x.g>5).length+uscite.length+prezzi.length+extra.length;
+  const riga=(t,m,d)=>`<div style="padding:3px 0"><b class="mono">${esc(t)}</b> ${esc(m||"")} <span class="small">${d}</span></div>`;
+  const sez=(tit,items)=>items.length?`<h4 style="margin:10px 0 2px">${tit} · ${items.length}</h4>${items.join("")}`:"";
+  const fase={pronta:"pronta",foto:"foto fatte",pubblicata:"segnata pubblicata"};
+  box.innerHTML=`<details class="keybox" ${U.sitoAperto?"open":""} id="uSitoD" style="margin:8px 0"><summary style="cursor:pointer"><b>Online sul sito</b> <span class="small">${s&&s.ts?`${s.veicoli??0} vetture su dagauto.eu · controllo del ${quando}${s.errore?" · <span style=\"color:var(--bad)\">non riuscito</span>":""}${nProb?` · <b style="color:var(--warn)">${nProb} da guardare</b>`:" · tutto in ordine"}`:"non ancora controllato"}</span></summary>
+    <div class="small" style="margin:6px 0">Ogni mattina alle 8 l'app guarda le vetture pubblicate su dagauto.eu (le stesse di AutoScout) e le abbina per km e anno.${s&&s.errore?` <span style="color:var(--bad)">Ultimo controllo non riuscito: ${esc(s.errore)}</span>`:""}</div>
+    <button type="button" id="uSitoOra" ${attesa?"disabled":""}>${attesa?"Controllo in corso… (entro un minuto)":"Controlla adesso"}</button>
+    ${s&&s.ts?sez("Pronte o pubblicate ma non online",non.map(x=>riga(x.u.targa||x.id,x.u.modello,`${fase[x.u.stato]||""}${x.g!=null?` da ${x.g} ${x.g===1?"giorno":"giorni"}`:""}`)))
+      +sez("Uscite dall'app ma ancora online",uscite.map(([id,u])=>riga(u.targa||id,u.modello,`${esc(u.motivoUscita||u.uscita||"eliminata")} · <a href="${esc(ab[id].link)}" target="_blank" rel="noopener">annuncio</a>`)))
+      +sez("Prezzo diverso",prezzi.map(([id,u])=>riga(u.targa||id,u.modello,`app ${euro(u.prezzoVendita)} · sito ${euro(ab[id].prezzo)}`)))
+      +sez("Online ma non trovate nell'app",extra.map(v=>riga(v.km?Number(v.km).toLocaleString("it-IT")+" km":"",v.titolo,`${esc(v.imm||"")} · ${euro(v.prezzo)} · <a href="${esc(v.link)}" target="_blank" rel="noopener">annuncio</a>`)))
+      +sez("Km diversi (solo da controllare)",km.map(([id,u])=>riga(u.targa||id,u.modello,`app ${Number(u.km).toLocaleString("it-IT")} · sito ${ab[id].km.toLocaleString("it-IT")}`))):""}
+  </details>`;
+  $("uSitoD").ontoggle=e=>{U.sitoAperto=e.target.open;};
+  $("uSitoOra").onclick=async()=>{const t=Date.now();U.sitoRichiesta=t;renderSito();
+    try{await S.store.commitU([{col:"sito_usato",id:"richiesta",data:{ts:t}}],[]);}catch(x){U.sitoRichiesta=0;flash(erroreScrittura(x),"bad");renderSito();}};
 }
 const canPresa=()=>S.me&&["admin","backoffice","usato"].includes(S.me.ruolo);
 
@@ -2057,7 +2094,7 @@ $("btnExportC").onclick=async()=>{
 };
 
 /* =================== Notifiche =================== */
-const EVENTI=[["consegna_nuova","Nuova consegna da preparare",["officina","preparatore","backoffice"]],["consegna_fissata","Appuntamento di consegna fissato o spostato",["officina","preparatore","backoffice"]],["consegna_24h","Consegna entro 24 ore non pronta",["officina","preparatore","backoffice","admin"]],["consegna_pronta","Vettura pronta per la consegna",["productexpert","backoffice"]],["consegna_scadenze","Consegna con revisione scaduta o in scadenza",["officina","backoffice"]],["usato_presa","Nuova vettura usata entrata",["usato","admin"]],["usato_chiavi","Usata registrata dalle chiavi (senza presa in carico)",["usato","backoffice"]],["consegna_targa","Targa inserita su una consegna ancora da fissare",["productexpert"]],["consegna_permuta","Permuta presente alla consegna",["backoffice"]],["usato_attesa","Usato in attesa di ripristino",["ripristini","officina"]],["usato_pronta","Usato pronto e lavato: foto da fare",["foto","preparatore"]],["consegna_ordine","Accessori omaggio da ordinare per una consegna",["magazzino","backoffice"]],["consegna_omaggio","Omaggio da preparare indicato dal product expert",["officina","ripristini","preparatore","magazzino"]],["consegna_nondisp","Ricambi non disponibili, senza previsione di arrivo",["productexpert","backoffice"]],["consegna_ordinati","Ricambi ordinati con data di arrivo prevista",["productexpert","backoffice"]],["consegna_senza","Ricambi non disponibili o in arretrato: si consegna dopo",["magazzino","productexpert","backoffice"]],["consegna_ripristini","Ripristini aggiuntivi da fare prima della consegna",["officina","ripristini","preparatore"]]];
+const EVENTI=[["consegna_nuova","Nuova consegna da preparare",["officina","preparatore","backoffice"]],["consegna_fissata","Appuntamento di consegna fissato o spostato",["officina","preparatore","backoffice"]],["consegna_24h","Consegna entro 24 ore non pronta",["officina","preparatore","backoffice","admin"]],["consegna_pronta","Vettura pronta per la consegna",["productexpert","backoffice"]],["consegna_scadenze","Consegna con revisione scaduta o in scadenza",["officina","backoffice"]],["usato_presa","Nuova vettura usata entrata",["usato","admin"]],["usato_chiavi","Usata registrata dalle chiavi (senza presa in carico)",["usato","backoffice"]],["consegna_targa","Targa inserita su una consegna ancora da fissare",["productexpert"]],["consegna_permuta","Permuta presente alla consegna",["backoffice"]],["usato_attesa","Usato in attesa di ripristino",["ripristini","officina"]],["usato_pronta","Usato pronto e lavato: foto da fare",["foto","preparatore"]],["usato_online","Usato pronto o pubblicato ma non online sul sito (controllo delle 8)",["usato"]],["consegna_ordine","Accessori omaggio da ordinare per una consegna",["magazzino","backoffice"]],["consegna_omaggio","Omaggio da preparare indicato dal product expert",["officina","ripristini","preparatore","magazzino"]],["consegna_nondisp","Ricambi non disponibili, senza previsione di arrivo",["productexpert","backoffice"]],["consegna_ordinati","Ricambi ordinati con data di arrivo prevista",["productexpert","backoffice"]],["consegna_senza","Ricambi non disponibili o in arretrato: si consegna dopo",["magazzino","productexpert","backoffice"]],["consegna_ripristini","Ripristini aggiuntivi da fare prima della consegna",["officina","ripristini","preparatore"]]];
 const coda=(evento,titolo,testo,link)=>({col:"notifiche_coda",id:`${evento}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`,data:{evento,titolo,testo,link:link||"",ruoli:((EVENTI.find(e=>e[0]===evento)||[])[2])||[],inviata:false,ts:Date.now()}});
 let MIE={prefs:{},tokens:[]};
 const isIOS=()=>/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
@@ -2111,6 +2148,7 @@ function avviaApp(store){
   if(isAdmin())store.onUtenti(u=>{S.utenti=u;renderUtenti();});
   if(canConsegne()){$("tabs").hidden=false;const ta=document.querySelector('#tabs [data-tab="archivio"]');if(ta)ta.hidden=!canArchivio();const tu=document.querySelector('#tabs [data-tab="usato"]');if(tu)tu.hidden=!canUsato();store.onColl("usato",l=>{U.daMigrare=l.filter(([,d])=>d.stato==="presa").map(([i])=>i);U.docs=new Map(l.map(([i,d])=>[i,d.stato==="presa"?Object.assign({},d,{stato:"attesa",date:Object.assign({attesa:(d.date||{}).presa||""},d.date||{})}):d]));renderUsato();renderConsegne();if(U.daMigrare.length)setTimeout(migraPresa,2000);});
     if(canFiscale())store.onColl("usato_riservato",l=>{U.ris=new Map(l);setTimeout(allineaIva,1500);});
+    if(canPrezzo())store.onColl("sito_usato",l=>{U.sito=new Map(l).get("stato")||null;if(U.sito&&U.sito.ts>=(U.sitoRichiesta||0))U.sitoRichiesta=0;renderSito();});
     store.onColl("consegne",l=>{C.docs=new Map(l);renderConsegne();renderAgenda();});
     if(vedeImpegni())store.onColl("impegni",l=>{C.imp=new Map(l);renderConsegne();renderAgenda();});
     if(!isAdmin())store.onUtenti(u=>{S.utenti=u;});}
