@@ -1802,7 +1802,12 @@ function openConsegna(id){
     const qw=[],sig=etich(f),chi=[f.cliente,f.modello].filter(Boolean).join(" · ");
     const quandoTxt=f.data?`${new Date(f.data).toLocaleDateString("it-IT")} ore ${f.ora||"--:--"}`:"data da fissare";
     if(nuovo)qw.push(coda("consegna_nuova",`Nuova consegna ${sig}${f.cliente?" · "+f.cliente:""}`,`${chi} · ${quandoTxt}. Prepara la vettura.`,"#consegne"));
-    else if(f.data&&(f.data!==base.data||f.ora!==base.ora)){f.avviso24h=false;qw.push(coda("consegna_fissata",`Consegna ${sig}${f.cliente?" · "+f.cliente:""}: ${quandoTxt}`,`${chi}${base.data?" · spostata dal "+new Date(base.data).toLocaleDateString("it-IT"):""}`,"#consegne"));}
+    else if(f.data&&(f.data!==base.data||f.ora!==base.ora)){f.avviso24h=false;
+      // Dice cosa è cambiato: solo l'orario, oppure il giorno (con l'orario di prima).
+      const prima=base.data?`${new Date(base.data).toLocaleDateString("it-IT")} ore ${base.ora||"--:--"}`:"";
+      const cosa=!base.data?"Consegna fissata":f.data===base.data?"Orario consegna cambiato":"Consegna spostata";
+      const dett=!base.data?"":f.data===base.data?` · prima era alle ${base.ora||"--:--"}, ora alle ${f.ora||"--:--"}`:` · prima era il ${prima}`;
+      qw.push(coda("consegna_fissata",`${cosa} ${sig}${f.cliente?" · "+f.cliente:""}: ${quandoTxt}`,`${chi}${dett}`,"#consegne"));}
     if(f.ordineDa&&!f.ordineArrivati&&(!base.ordineDa||f.ordineDettagli!==(base.ordineDettagli||""))){qw.push(coda("consegna_ordine",`Accessori da ordinare: ${sig}`,`${chi} · ${f.ordineDettagli||"vedi la consegna"}`,"#consegne"));logs.push({codice:cod,azione:"Accessori da ordinare",dettaglio:f.ordineDettagli||""});}
     if(f.permuta&&!base.permuta)qw.push(coda("consegna_permuta",`Permuta da ritirare: ${sig}${f.cliente?" · "+f.cliente:""}`,`${chi} · ${quandoTxt}: alla consegna c'è una permuta da ritirare e l'atto di proprietà da far firmare.`,"#consegne"));
     if(!nuovo&&f.targa&&!base.targa&&!f.data)qw.push(coda("consegna_targa",`Targa inserita: ${sig}${f.cliente?" · "+f.cliente:""}`,`${chi} · targa ${f.targa}: la vettura è targata, si può fissare l'appuntamento di consegna.`,"#consegne"));
