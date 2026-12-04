@@ -296,6 +296,8 @@ details.raw pre{white-space:pre-wrap;font-family:var(--f-mono);font-size:12px;ba
     <button id="btnExport">Esporta Excel</button>
     <button id="btnExportU" hidden>Esporta Excel usato</button>
     <button id="btnListaU" hidden>Esporta lista usato con giacenza</button>
+    <button id="btnImportLista" hidden>Importa lista usato (prezzi e dati)</button>
+    <input type="file" id="fileLista" accept=".xlsx,.xls,.xlsm" hidden>
     <button id="btnTracciato" hidden>Esporta tracciato Dettaglio Usato</button>
     <button id="btnExportC" hidden>Esporta Excel consegne</button>
     <button id="btnImport" hidden>Importa Excel</button>
@@ -1268,6 +1270,12 @@ function openUsato(id){
     <div class="grid2">${inp("immatricolazione","Immatricolazione")}${inp("venditore","Venditore")}</div>
     <div class="grid2">${inp("scadBollo","Scadenza bollo (MM/AAAA)")}${inp("scadRevisione","Scadenza revisione (MM/AAAA)")}</div>
     <div class="grid2">${inp("exProprietario","Ex proprietario")}${inp("ritiroPermuta","Ritiro permuta su contratto")}</div>
+    ${nuovo?"":`<div class="keybox"><h4>Dati per la lista usato <span class="small">si compilano anche importando la lista Excel</span></h4>
+      <div class="grid2">${inp("versione","Versione")}${inp("colore","Colore")}</div>
+      <div class="grid2">${inp("cambio","Cambio")}${inp("alimentazione","Alimentazione")}</div>
+      <div class="grid2">${inp("cc","Cilindrata (cc)",{im:"numeric"})}${inp("cavalli","Cavalli",{im:"numeric"})}</div>
+      <div class="grid2">${inp("proprietari","N° proprietari",{im:"numeric"})}${inp("immNazione","Immatricolazione (Italiana/Estera)")}</div>
+      ${inp("garanzia","Tipo garanzia")}</div>`}
     ${!nuovo&&vedePrezzo()?`<div class="keybox"><h4>Vendita <span class="small">${canPrezzo()?"prezzo e margine li vedono anche i venditori":"inseriti dal back office"}</span></h4>
       <div class="grid2"><label class="f">Prezzo di vendita (€)<input id="u_prezzoVendita" inputmode="decimal" value="${esc(f.prezzoVendita??"")}" ${canPrezzo()?"":"disabled"} autocomplete="off"></label>
       <label class="f">Margine di trattativa<input id="u_margine" maxlength="2" placeholder="es. A, Ae" value="${esc(f.margine||"")}" ${canPrezzo()?"":"disabled"} autocomplete="off"></label></div>
@@ -1349,6 +1357,7 @@ function openUsato(id){
   p.onsubmit=async e=>{e.preventDefault();leggiVoci();
     if(!nuovo){const w=cambiataDaAltri(base,U.docs.get(id));if(w){$("e_err").innerHTML=w;return;}}
     if(edDati)for(const k of["targa","modello","marca","telaio","km","chiave","immatricolazione","venditore","scadBollo","scadRevisione","exProprietario","ritiroPermuta"])f[k]=$("u_"+k).value.trim();
+    if(edDati)for(const k of DATI_LISTA){const i=$("u_"+k);if(!i)continue;const v=i.value.trim();if(v||k in base)f[k]=v;}
     if(!nuovo&&canPrezzo()&&$("u_prezzoVendita")){f.prezzoVendita=num($("u_prezzoVendita").value);f.margine=$("u_margine").value.replace(/[^A-Za-z]/g,"").slice(0,2);}
     {const w=$("u_wip");if(w&&!w.disabled){const v=w.value.trim();if(v||"wip" in base)f.wip=v;}}
     f.note=$("u_note").value.trim();f.danni=$("u_danni").value.trim();f.accessoriDoc=$("u_accdoc").value.split("\n").map(x=>x.trim()).filter(Boolean).slice(0,10);f.targa=String(f.targa||"").toUpperCase().replace(/\s/g,"");f.telaio=String(f.telaio||"").toUpperCase().replace(/\s/g,"");f.km=num(f.km);f.chiave=f.chiave?String(parseInt(f.chiave,10)||""):"";
@@ -1446,6 +1455,48 @@ $("btnTracciato").onclick=async()=>{
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`Tracciato_Dettaglio_Usato_${oggi()}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
   flash(`Esportate ${rows.length} vetture con le colonne del Dettaglio Usato: completa le celle vuote.`,"ok");
 };
+// Dati della vettura che servono solo per la lista usato (si scrivono nella scheda o arrivano dall'import della lista).
+const DATI_LISTA=["versione","cambio","cc","cavalli","alimentazione","colore","proprietari","immNazione","garanzia"];
+// Import della lista usato (quella esportata qui o il file «Dettaglio Usato»): aggiorna prezzo, margine di trattativa e i dati
+// della lista sulle schede con la stessa targa. Le celle vuote non cancellano niente. Prima mostra cosa cambia, poi si conferma.
+const COL_LISTA=[["targa",/^targa/],["prezzoVendita",/^prezzo(di)?vendita/],["margine",/^tratt|^marginedi?trattativa/],["versione",/^versione$/],["cambio",/^cambio$/],["cc",/^cc$/],["cavalli",/^cavalli$/],
+  ["alimentazione",/^aliment/],["colore",/^colore$/],["proprietari",/^(n\.?°?)?proprietari$/],["immNazione",/^(prima)?immatricolazione$/],["garanzia",/^tipogaranzia$/]];
+const NOMI_LISTA={prezzoVendita:"prezzo",margine:"trattativa",versione:"versione",cambio:"cambio",cc:"cc",cavalli:"cavalli",alimentazione:"alimentazione",colore:"colore",proprietari:"proprietari",immNazione:"immatricolazione",garanzia:"garanzia"};
+$("btnImportLista").onclick=()=>$("fileLista").click();
+$("fileLista").onchange=async e=>{const file=e.target.files[0];e.target.value="";if(!file)return;
+  try{if(!window.XLSX)await loadScript(XLSX_URL);}catch(_){flash("Non riesco a caricare il lettore Excel. Riprova tra poco.","bad");return;}
+  let aoa;try{const wb=XLSX.read(await file.arrayBuffer());const nome=wb.SheetNames.find(s=>/lista|dettaglio/i.test(s))||wb.SheetNames[0];aoa=XLSX.utils.sheet_to_json(wb.Sheets[nome],{header:1,defval:"",raw:true});}
+  catch(_){flash("Il file non si apre come Excel.","bad");return;}
+  const nh=v=>String(v??"").toLowerCase().replace(/\s+/g,"");
+  const hr=aoa.slice(0,15).findIndex(r=>r.some(c=>/^targa/.test(nh(c))));
+  if(hr<0){flash("Non trovo la colonna «Targa» nelle prime righe del file.","bad");return;}
+  const idx={};aoa[hr].forEach((c,i)=>{const h=nh(c);for(const[k,re]of COL_LISTA)if(idx[k]===undefined&&re.test(h))idx[k]=i;});
+  const perTarga=new Map([...U.docs.entries()].filter(([,u])=>!u.deleted).map(([id,u])=>[norm(u.targa||id),[id,u]]));
+  const cambi=[],mancanti=[];let viste=0;
+  for(const r of aoa.slice(hr+1)){const t=norm(r[idx.targa]);if(!t)continue;viste++;
+    const x=perTarga.get(t);if(!x){mancanti.push(t);continue;}const[id,u]=x;const data={},dett=[];
+    for(const k of Object.keys(idx)){if(k==="targa")continue;let v=r[idx[k]];if(v===""||v==null)continue;
+      if(k==="prezzoVendita"){v=num(v);if(v==="")continue;}else if(["cc","cavalli","proprietari"].includes(k)){const nn=num(v);v=nn===""?String(v).trim():nn;}
+      else{v=String(v).replace(/\s+/g," ").trim();if(k==="margine")v=v.slice(0,2);}
+      if(v===""||String(v)===String(u[k]??""))continue;
+      data[k]=v;dett.push(k==="prezzoVendita"?`prezzo ${u.prezzoVendita?euro(u.prezzoVendita):"—"} → ${euro(v)}`:k==="margine"?`trattativa ${u.margine||"—"} → ${v}`:`${NOMI_LISTA[k]}: ${v}`);}
+    if(dett.length)cambi.push({id,u,data,dett});}
+  const nPrezzi=cambi.filter(c=>"prezzoVendita" in c.data).length;
+  const p=openSheet(`<div class="panel" role="dialog" aria-modal="true" aria-label="Importa lista usato">
+    <div class="phead"><div><h2>Importa lista usato</h2><p>${esc(file.name)} · ${viste} vetture nel file</p></div></div>
+    ${idx.targa===undefined?"":`<div class="banner ${cambi.length?"":"ok"}">${cambi.length?`Da aggiornare: <b>${cambi.length}</b> ${cambi.length===1?"vettura":"vetture"} (${nPrezzi} con prezzo nuovo). Non ho ancora salvato niente: controlla e conferma.`:"Nell'app è già tutto uguale al file: non c'è niente da aggiornare."}</div>`}
+    <div class="small" style="margin:6px 0">Colonne riconosciute: ${esc(Object.keys(idx).filter(k=>k!=="targa").map(k=>NOMI_LISTA[k]).join(", ")||"nessuna")}. Le celle vuote non cancellano i dati già presenti.</div>
+    ${cambi.length?`<div class="keybox" style="max-height:45vh;overflow:auto">${cambi.map(c=>`<div style="padding:4px 0;border-bottom:1px solid var(--line,#ddd)"><b class="mono">${esc(c.u.targa||c.id)}</b> ${esc(c.u.modello||"")}<div class="small">${esc(c.dett.join(" · "))}</div></div>`).join("")}</div>`:""}
+    ${mancanti.length?`<div class="small" style="margin-top:6px">Targhe del file che non sono nell'usato dell'app (non le tocco): ${esc(mancanti.join(", "))}</div>`:""}
+    <div id="il_err"></div>
+    <div class="grid2" style="margin-top:10px"><button type="button" id="il_close">${cambi.length?"Annulla":"Chiudi"}</button>${cambi.length?`<button type="button" class="primary" id="il_ok">Aggiorna ${cambi.length} ${cambi.length===1?"vettura":"vetture"}</button>`:""}</div></div>`);
+  $("il_close").onclick=closeSheet;
+  const ok=$("il_ok");if(ok)ok.onclick=async()=>{ok.disabled=true;ok.textContent="Aggiorno…";
+    try{for(let i=0;i<cambi.length;i+=100){const pz=cambi.slice(i,i+100);
+        await S.store.commitU(pz.map(c=>({col:"usato",id:c.id,merge:true,data:c.data})),addRefs(pz.map(c=>({codice:c.u.targa||c.id,azione:"Dati da lista usato",dettaglio:c.dett.join(" · ")})),[]));}
+      closeSheet();flash(`Aggiornate ${cambi.length} vetture dalla lista.`,"ok");renderUsato();}
+    catch(x){ok.disabled=false;ok.textContent="Riprova";$("il_err").innerHTML=`<div class="banner bad">${esc(erroreScrittura(x))}</div>`;}};
+};
 // Lista usato come il PDF «Dettaglio Usato»: vetture per privati (no commerciante, no conto esposizione), marca e modello A-Z,
 // giorni di giacenza dalla presa in carico. Le colonne che l'app non conosce restano vuote.
 $("btnListaU").onclick=async()=>{
@@ -1455,18 +1506,20 @@ $("btnListaU").onclick=async()=>{
   const vv=[...U.docs.values()].filter(u=>!u.deleted&&!u.uscita&&!inEspo(u,es)&&u.stato!=="commerciante")
     .sort((a,b)=>(marca(a)+" "+(a.modello||"")).localeCompare(marca(b)+" "+(b.modello||""),"it",{sensitivity:"base"}));
   const H=["Targa Veicolo","Num Chiave","Status vettura Stock o Arrivo","Destinazione","Stato","Marca","MODELLO","VERSIONE","CAMBIO","CC","Cavalli","Aliment","COLORE","MESE immat","ANNO immat","KM","PROPRIETARI","IMMATRICOLAZIONE","IVA ESPOSTA SI/NO","Tipo Garanzia","Giorni Giacenza",...(prezzo?["PREZZO DI VENDITA A CLIENTE","Tratt."]:[]),"Note"];
+  const n=v=>{const x=num(v);return x===""?(v||""):x;};
   const rows=vv.map(u=>{const imm=dataImm(u.immatricolazione),pr=(u.date||{}).presa;
     const gg=pr?Math.max(0,Math.round((oggiD-new Date(pr+"T12:00:00"))/864e5)):"";
     const iva=u.ivaEsposta==="Sì"?"SI":u.ivaEsposta==="No"?"NO":"";
-    return[u.targa||"",u.chiave?Number(u.chiave):"","Stock","PRIVATO",u.stato==="pubblicata"?"pubblicata":(NOME_STATO[u.stato]||""),marca(u),u.modello||"","","","","","","",
-      imm&&/\d{1,2}[\/.\-]\d/.test(String(u.immatricolazione||""))?MESI[imm.getMonth()]:"",imm?imm.getFullYear():"",u.km===""||u.km==null?"":Number(u.km),"","",prezzo?iva:"","",gg,
+    return[u.targa||"",u.chiave?Number(u.chiave):"","Stock","PRIVATO",u.stato==="pubblicata"?"pubblicata":(NOME_STATO[u.stato]||""),marca(u),u.modello||"",u.versione||"",u.cambio||"",n(u.cc),n(u.cavalli),u.alimentazione||"",u.colore||"",
+      imm&&/\d{1,2}[\/.\-]\d/.test(String(u.immatricolazione||""))?MESI[imm.getMonth()]:"",imm?imm.getFullYear():"",u.km===""||u.km==null?"":Number(u.km),n(u.proprietari),u.immNazione||"",prezzo?iva:"",u.garanzia||"",gg,
       ...(prezzo?[u.prezzoVendita===""||u.prezzoVendita==null?"":Number(u.prezzoVendita),u.margine||""]:[]),u.note||""];});
   const titolo=`LISTA USATO AGGIORNATA AL ${oggiD.toLocaleDateString("it-IT")} · Marca e modello (A-Z) · ${rows.length} vetture`;
   const ws=XLSX.utils.aoa_to_sheet([[titolo],H,...rows]);
   ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:H.length-1}}];ws["!autofilter"]={ref:XLSX.utils.encode_range({s:{r:1,c:0},e:{r:1+rows.length,c:H.length-1}})};
   ws["!cols"]=H.map(h=>({wch:/Targa|Destinazione|Stato$|Marca|MODELLO|VERSIONE|COLORE|IMMATRICOLAZIONE|Garanzia/.test(h)?16:/PREZZO|Note/.test(h)?18:9}));
   const cP=H.indexOf("PREZZO DI VENDITA A CLIENTE"),cK=H.indexOf("KM");
-  for(let r=2;r<2+rows.length;r++){const p=ws[XLSX.utils.encode_cell({r,c:cP})];if(cP>=0&&p&&p.t==="n")p.z='#,##0.00 "€"';const k=ws[XLSX.utils.encode_cell({r,c:cK})];if(k&&k.t==="n")k.z="#,##0";}
+  const cC=H.indexOf("CC");
+  for(let r=2;r<2+rows.length;r++){const p=ws[XLSX.utils.encode_cell({r,c:cP})];if(cP>=0&&p&&p.t==="n")p.z='#,##0.00 "€"';for(const c of[cK,cC]){const k=ws[XLSX.utils.encode_cell({r,c})];if(k&&k.t==="n")k.z="#,##0";}}
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Lista usato");
   const blob=new Blob([XLSX.write(wb,{bookType:"xlsx",type:"array"})],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`Lista_usato_${oggi()}.xlsx`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
@@ -1491,7 +1544,7 @@ function vista(v){
   $("vAgenda").hidden=v!=="agenda";$("vChiavi").hidden=v!=="chiavi";$("vUsato").hidden=v!=="usato";$("vConsegne").hidden=v!=="consegne";$("vArchivio").hidden=v!=="archivio";
   document.querySelectorAll("#tabs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.tab===v));
   $("btnBolla").hidden=v!=="chiavi";$("btnPresa").hidden=v!=="usato"||!canPresa();$("btnConsegna").hidden=v!=="consegne"||!canCreaConsegna();$("btnImpegno").hidden=v!=="agenda"||!canImpegni();
-  $("btnExport").hidden=v!=="chiavi"||!canExcel();$("btnExportU").hidden=v!=="usato"||!canExcel();$("btnListaU").hidden=v!=="usato"||!canExcel();$("btnTracciato").hidden=v!=="usato"||!canFiscale();$("btnExportC").hidden=v!=="consegne"||!canExcel();$("btnNew").hidden=v!=="chiavi";$("btnImport").hidden=v!=="chiavi"||!canImport();
+  $("btnExport").hidden=v!=="chiavi"||!canExcel();$("btnExportU").hidden=v!=="usato"||!canExcel();$("btnListaU").hidden=v!=="usato"||!canExcel();$("btnImportLista").hidden=v!=="usato"||!canPrezzo();$("btnTracciato").hidden=v!=="usato"||!canFiscale();$("btnExportC").hidden=v!=="consegne"||!canExcel();$("btnNew").hidden=v!=="chiavi";$("btnImport").hidden=v!=="chiavi"||!canImport();
   $("h1t").textContent={chiavi:"Dag Auto Vetture",usato:"Lavorazione usato",consegne:"Consegne",archivio:"Archivio",agenda:"Agenda"}[v];
   $("subt").textContent={chiavi:"Cerca per targa, telaio, modello o numero del cartellino.",usato:"Dalla presa in carico alla pubblicazione: priorità, ripristini e tempi.",consegne:"Calendario delle consegne e preparazione in officina.",archivio:"Lo storico di ogni vettura: cerca per targa o telaio.",agenda:"Consegne, appuntamenti, corsi e permessi."}[v];
   try{localStorage.setItem("vista",v);}catch(e){}
