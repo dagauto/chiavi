@@ -833,6 +833,8 @@ function openEditor(id,assegna){
     // Usata rossa messa «In ripristino» dalle chiavi senza scheda usato: entra da sola nella tab Usato «In attesa di ripristino».
     // Nuova rossa registrata dalle chiavi: notifica a responsabile usato e back office.
     const extra=[];let uScheda=null;
+    // Rossa con la stessa targa/telaio di una scheda usato senza numero chiave: scrive il numero anche nella scheda.
+    {const u=data.colore==="ROSSO"&&ha(...GEST)?usatoDi(data):null;if(u&&!u.chiave){const uid=[...U.docs.entries()].find(([,x])=>x===u)[0];extra.push({col:"usato",id:uid,merge:true,data:{chiave:String(data.numero)}});}}
     if(data.colore==="ROSSO"&&(data.targa||data.telaio)&&!usatoDi(data)){
       const nuovaR=!base._has||libero;
       const uid=idU(data.targa,data.telaio),ex=U.docs.get(uid);
@@ -1143,7 +1145,7 @@ function listaU(){
   const q=norm(U.q),es=espoSet();
   return [...U.docs.entries()].map(([id,d])=>Object.assign({id},d)).filter(u=>{
     if(inEspo(u,es))return false;
-    if(q)return [u.targa,u.telaio,u.modello,u.chiave,u.venditore,u.wip].some(v=>norm(v).includes(q));
+    if(q)return [u.targa,u.telaio,u.modello,rossaDi(u),u.venditore,u.wip].some(v=>norm(v).includes(q));
     if(U.stato==="vendita")return inVendita(u);
     if(U.stato)return u.stato===U.stato;
     return !CHIUSI_U.includes(u.stato);
@@ -1180,7 +1182,7 @@ function renderUsato(){
       <span class="ustate s-${esc(u.stato)}">${esc(NOME_STATO[u.stato]||"")}</span>
       <span style="min-width:0">
         <span class="ctitle">${u.targa?`<span class="targa">${esc(u.targa)}</span>`:""}<span class="modello">${esc(u.modello||"Modello non indicato")}</span>${u.priorita==="alta"?`<span class="pill p-Solo-seconda">${IN_VENDITA.includes(u.stato)?"Vendita prioritaria":"Priorità alta"}</span>`:u.priorita==="bassa"&&!IN_VENDITA.includes(u.stato)?'<span class="pill p-Doppia">Priorità bassa</span>':""}</span>
-        <span class="uinfo">${[u.chiave?`Chiave U.${esc(u.chiave)}`:"",u.km?`${Number(u.km).toLocaleString("it-IT")} km`:"",u.venditore?`Venditore ${esc(u.venditore)}`:""].filter(Boolean).join(" · ")}</span>
+        <span class="uinfo">${[rossaDi(u)?`Chiave U.${esc(rossaDi(u))}`:"",u.km?`${Number(u.km).toLocaleString("it-IT")} km`:"",u.venditore?`Venditore ${esc(u.venditore)}`:""].filter(Boolean).join(" · ")}</span>
         <span class="keys"><span class="kp">Stimato <strong>${euro(t.s)}</strong></span>${t.hasE?`<span class="kp ${t.e>t.s?"miss":""}">Effettivo <strong>${euro(t.e)}</strong></span>`:""}${vedePrezzo()&&u.prezzoVendita?`<span class="kp">Prezzo <strong>${euro(u.prezzoVendita)}</strong>${u.margine?" · "+esc(u.margine):""}${u.ivaEsposta?" · IVA esp. "+esc(u.ivaEsposta):""}</span>`:""}${u.stato==="ripristino"&&u.ripTipo?`<span class="kp">${esc(u.ripTipo)}</span>`:""}${u.wip?`<span class="kp">WIP ${esc(u.wip)}</span>`:""}${g!=null?`<span class="kp">${esc(giorniTxtU(u))}</span>`:""}</span>
       </span></button>`;
   }
@@ -1254,7 +1256,7 @@ function stampaPerizia(u){
   $("printArea").innerHTML=`<div class="pv"><div class="pvh"><b>Stato d'uso / Perizia</b><span>DAG AUTO S.r.l.<br>Concessionaria Mercedes-Benz</span></div>
     <table class="pvt"><tr><td>Veicolo</td><td>${esc(u.modello||"")}</td><td>Targa</td><td>${esc(u.targa||"")}</td></tr>
     <tr><td>Telaio</td><td>${esc(u.telaio||"")}</td><td>Km check</td><td>${u.km!==""&&u.km!=null?Number(u.km).toLocaleString("it-IT"):""}</td></tr>
-    <tr><td>N° chiave</td><td>${u.chiave?"U."+esc(u.chiave):""}</td><td>Immatricolazione</td><td>${esc(u.immatricolazione||"")}</td></tr></table>
+    <tr><td>N° chiave</td><td>${rossaDi(u)?"U."+esc(rossaDi(u)):""}</td><td>Immatricolazione</td><td>${esc(u.immatricolazione||"")}</td></tr></table>
     <div class="pvg"><div><h2>Segnalazione danni carrozzeria</h2>${car}<div class="pvn">${esc(u.danni||"")}</div>
       <p class="pvs">Simboli: X bollatura · R rigatura · V da verniciare · C differenza colore · P raggio · F incrinatura vetro</p>
       <h2>Accessori e documenti</h2><table class="pvt">${[0,1,2,3,4].map(i=>`<tr><td style="width:8%">${i+1}.</td><td>${esc(acc[i])}</td><td style="width:8%">${i+6}.</td><td>${esc(acc[i+5])}</td></tr>`).join("")}</table></div>
@@ -1282,6 +1284,7 @@ function openUsato(id){
   const base=nuovo?{stato:"attesa",priorita:"normale",marca:"MERCEDES",date:{presa:oggi()},voci:{}}:Object.assign({},U.docs.get(id));
   const ris=nuovo?{}:Object.assign({},U.ris.get(id)||{});
   const f=JSON.parse(JSON.stringify(base));f.voci=f.voci||{};f.date=f.date||{};
+  if(!nuovo&&!f.chiave)f.chiave=rossaDi(f);
   const r=Object.assign({valoreContratto:"",ivaEsposta:""},ris);
   const edDati=canPresa();
   const inp=(k,l,o={})=>`<label class="f">${l}<input id="u_${k}" ${o.mono?'class="mono"':""} ${o.type?`type="${o.type}"`:""} ${o.im?`inputmode="${o.im}"`:""} value="${esc(f[k]??"")}" ${edDati?"":"disabled"} autocomplete="off"></label>`;
@@ -1398,6 +1401,8 @@ function openUsato(id){
     if(!nuovo&&canPrezzo()&&$("u_prezzoVendita")){f.prezzoVendita=num($("u_prezzoVendita").value);f.margine=$("u_margine").value.replace(/[^A-Za-z]/g,"").slice(0,2);}
     {const w=$("u_wip");if(w&&!w.disabled){const v=w.value.trim();if(v||"wip" in base)f.wip=v;}}
     f.note=$("u_note").value.trim();f.danni=$("u_danni").value.trim();f.accessoriDoc=$("u_accdoc").value.split("\n").map(x=>x.trim()).filter(Boolean).slice(0,10);f.targa=String(f.targa||"").toUpperCase().replace(/\s/g,"");f.telaio=String(f.telaio||"").toUpperCase().replace(/\s/g,"");f.km=num(f.km);f.chiave=f.chiave?String(parseInt(f.chiave,10)||""):"";
+    // Numero chiave lasciato vuoto ma la rossa con questa targa/telaio è già nel registro: la collega da solo.
+    if(edDati&&!f.chiave)f.chiave=rossaDi({targa:f.targa,telaio:f.telaio});
     if(edDati){const bt=bloccoTelaio(f.telaio,base.telaio,stTelU);if(bt){$("e_err").innerHTML=bt;return;}}
     const nid=nuovo?idU(f.targa,f.telaio):id;
     if(!nid){$("e_err").innerHTML=`<div class="banner bad">Serve almeno la targa o il telaio.</div>`;return;}
@@ -1479,7 +1484,7 @@ $("btnTracciato").onclick=async()=>{
   const dt=s=>{const d=scadData(s)||(/^\d{4}-\d{2}-\d{2}/.test(String(s||""))?String(s).slice(0,10):"");return d?new Date(d+"T12:00:00"):"";};
   const rows=[...U.docs.entries()].filter(([,u])=>!u.deleted).sort((a,b)=>String((a[1].date||{}).presa||"").localeCompare(String((b[1].date||{}).presa||""))).map(([id,u])=>{
     const r=new Array(TRACCIATO.length).fill("");const put=(l,v)=>{if(v!==""&&v!=null)r[col(l)]=v;};const ris=U.ris.get(id)||{};const imm=dataImm(u.immatricolazione);const t=totali(u);
-    put("B",u.targa||"");put("C",u.chiave?Number(u.chiave):"");put("D",u.stato==="commerciante"?"Commerciante":"");put("E","Stock");put("G",dt((u.date||{}).presa));
+    put("B",u.targa||"");put("C",rossaDi(u)?Number(rossaDi(u)):"");put("D",u.stato==="commerciante"?"Commerciante":"");put("E","Stock");put("G",dt((u.date||{}).presa));
     put("H",/^mercedes/i.test(u.marca||"")?"Mercedes-Benz":(u.marca||""));put("I",u.modello||"");
     if(imm&&/\d{1,2}[\/.\-]\d/.test(String(u.immatricolazione||"")))put("Q",MESI[imm.getMonth()]);if(imm)put("R",imm.getFullYear());
     put("S",u.km===""||u.km==null?"":Number(u.km));put("T",u.exProprietario||"");put("U",u.venditore||"");
@@ -1547,7 +1552,7 @@ $("btnListaU").onclick=async()=>{
   const rows=vv.map(u=>{const imm=dataImm(u.immatricolazione),pr=(u.date||{}).presa;
     const gg=pr?Math.max(0,Math.round((oggiD-new Date(pr+"T12:00:00"))/864e5)):"";
     const iva=u.ivaEsposta==="Sì"?"SI":u.ivaEsposta==="No"?"NO":"";
-    return[u.targa||"",u.chiave?Number(u.chiave):"","Stock","PRIVATO",u.stato==="pubblicata"?"pubblicata":(NOME_STATO[u.stato]||""),marca(u),u.modello||"",u.versione||"",u.cambio||"",n(u.cc),n(u.cavalli),u.alimentazione||"",u.colore||"",
+    return[u.targa||"",rossaDi(u)?Number(rossaDi(u)):"","Stock","PRIVATO",u.stato==="pubblicata"?"pubblicata":(NOME_STATO[u.stato]||""),marca(u),u.modello||"",u.versione||"",u.cambio||"",n(u.cc),n(u.cavalli),u.alimentazione||"",u.colore||"",
       imm&&/\d{1,2}[\/.\-]\d/.test(String(u.immatricolazione||""))?MESI[imm.getMonth()]:"",imm?imm.getFullYear():"",u.km===""||u.km==null?"":Number(u.km),n(u.proprietari),u.immNazione||"",prezzo?iva:"",u.garanzia||"",gg,
       ...(prezzo?[u.prezzoVendita===""||u.prezzoVendita==null?"":Number(u.prezzoVendita),u.margine||""]:[]),u.note||""];});
   const titolo=`LISTA USATO AGGIORNATA AL ${oggiD.toLocaleDateString("it-IT")} · Marca e modello (A-Z) · ${rows.length} vetture`;
@@ -1564,7 +1569,7 @@ $("btnListaU").onclick=async()=>{
 };
 $("btnExportU").onclick=async()=>{
   try{if(!window.XLSX)await loadScript(XLSX_URL);}catch(_){flash("Non riesco a caricare il lettore Excel. Riprova tra poco.","bad");return;}
-  const rows=[...U.docs.entries()].map(([id,u])=>{const t=totali(u);const o={"Targa":u.targa||"","Telaio":u.telaio||"","Modello":u.modello||"","Km":u.km??"","Chiave U":u.chiave||"","Venditore":u.venditore||"","Stato":NOME_STATO[u.stato]||"","Priorità":u.priorita||""};
+  const rows=[...U.docs.entries()].map(([id,u])=>{const t=totali(u);const o={"Targa":u.targa||"","Telaio":u.telaio||"","Modello":u.modello||"","Km":u.km??"","Chiave U":rossaDi(u),"Venditore":u.venditore||"","Stato":NOME_STATO[u.stato]||"","Priorità":u.priorita||""};
     o["Data entrata"]=(u.date||{}).presa||"";for(const[k,l]of STATI_U)o["Data "+l.toLowerCase()]=(u.date||{})[k]||"";
     o["Giorni presa → pubblicata"]=giorniTot(u)??"";
     for(const[k,l]of VOCI){const v=(u.voci||{})[k]||{};o[l+" lavori"]=v.descrizione||"";o[l+" stimato"]=v.stimato??"";o[l+" effettivo"]=v.effettivo??"";}
@@ -1676,6 +1681,9 @@ function schedaUsatoDi(c){const t=norm(c.targa),v=norm(c.telaio);if(!t&&!v)retur
 function uscitaUsato(c,motivo){if(!canUsato())return null;const su=schedaUsatoDi(c);if(!su)return null;const[id,u]=su;
   return{id,write:{col:"usato",id,merge:true,data:{deleted:true,deletedAt:oggi(),deletedBy:S.me.nome,uscita:oggi(),motivoUscita:motivo}},
     log:{codice:u.targa||id,azione:"Uscita anche dalla tab Usato",dettaglio:`${NOME_STATO[u.stato]||u.stato||""} · recuperabile da Archivio`}};}
+// Numero della rossa di una scheda usato: quello scritto nella scheda o, se manca, quello del registro chiavi con la stessa targa o lo stesso telaio.
+function rossaDi(u){if(!u)return"";if(u.chiave)return String(u.chiave);const t=norm(u.targa),v=norm(u.telaio);if(!t&&!v)return"";
+  for(const d of S.docs.values())if(d.colore==="ROSSO"&&d.numero&&((t&&norm(d.targa)===t)||(v&&norm(d.telaio)===v)))return String(d.numero);return"";}
 function usatoDi(c){const t=norm(c.targa),v=norm(c.telaio);if(!t&&!v)return null;for(const u of U.docs.values()){if(u.deleted)continue;if((t&&norm(u.targa)===t)||(v&&norm(u.telaio)===v))return u;}return null;}
 // Scaduto alla data di consegna = rosso; in scadenza entro 30 giorni dalla consegna = giallo.
 function scadenzeC(c){if(c.stato==="consegnata"||c.stato==="annullata")return[];const u=usatoDi(c);if(!u)return[];const rif=c.data||oggi();
